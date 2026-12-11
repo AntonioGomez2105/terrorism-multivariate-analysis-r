@@ -1,0 +1,290 @@
+---
+title: "Análisis del terrorismo"
+author: "Grupo 7"
+format: pdf
+editor: visual
+---
+
+```{r, echo=FALSE}
+if (!require("pacman")) install.packages("pacman")
+pacman::p_load(readxl, aplpack, FactoMineR, factoextra, corrplot, viridis,
+rgl, skimr, tidyverse, dplyr)
+
+if (!require("pacman")) install.packages("pacman")
+pacman::p_load(tidyverse, skimr, readxl, mice, visdat, outliers, janitor)
+
+if (!require("pacman")) install.packages("pacman")
+pacman::p_load(knitr, skimr, cluster.datasets, psych, parameters, nFactors, see, MVN, ggcorrplot, GGally, tidyverse, lavaan, semPlot, scatterplot3d, rgl, GPArotation)
+```
+
+## Bases de datos
+
+```{r, echo=FALSE}
+library(readr)
+datos <- read_csv("terrorist-attacks-by-method.csv")
+datos
+```
+
+```{r}
+datos <- datos %>%
+  select(-c(Code, Year))
+
+```
+
+```{r}
+
+# Filtrar solo los continentes que queremos
+datos_continentes <- datos %>%
+  filter(Entity %in% c("Africa", "Asia", "Europe", "North America", "South America", "Australasia & Oceania")) %>%
+  group_by(Entity) %>%
+
+```
+
+```{r}
+library(ggplot2)
+library(tidyr)
+
+for (i in c("Africa", "Asia", "Europe", "North America", "South America", "Australasia & Oceania")) {
+
+  individuo_long <- datos_continentes %>%
+    filter(Entity == i) %>%
+    pivot_longer(cols = -Entity, names_to = "Ataque", values_to = "Valor")
+
+  p <- ggplot(individuo_long, aes(x = "", y = Valor, fill = Ataque)) +
+    geom_bar(stat = "identity", width = 1) +
+    coord_polar("y", start = 0) +
+    labs(title = paste("Distribución de Ataques en", i), x = "", y = "") +
+    theme_minimal() +
+    theme(axis.text.x = element_blank(),
+          panel.grid = element_blank())
+
+  # Mostrar el gráfico en la consola
+  print(p)
+
+  # Guardar el gráfico como imagen PNG
+  ggsave(filename = paste0("grafico_", gsub(" ", "_", i), ".png"), plot = p, width = 6, height = 6)
+}
+
+```
+
+Juntamos los datos de cada país
+
+```{r}
+datos <- datos %>%
+  group_by(Entity) %>%
+  summarise(across(everything(), sum))
+```
+
+Quitamos continentes o regiones.
+
+```{r}
+datos_continentes<-subset(datos,Entity==c("Africa","Asia","Europe","North America","South America","Australasia & Oceania" ))
+```
+
+```{r}
+datos <- datos %>%
+  filter(!Entity %in% c("Africa","Asia","Australasia & Oceania", "Central America & Caribbean", "Central Asia", "East Asia", "Eastern Europe", "Middle East & North Africa", "North America", "South Africa", "South America", "South Asia", "Southeast Asia", "Western Europe", "World", "Sub-Saharan Africa", "Europe"))
+```
+
+```{r}
+  datos <- datos %>%
+  janitor::clean_names()
+```
+
+## Base de datos ACP
+
+```{r}
+datos_acp <- datos %>%
+  select(-c(entity))
+```
+
+```{r}
+skim(datos_acp)
+par(mar = c(1, 1, .8, .4))
+boxplot(datos_acp, outline=FALSE, col= rainbow(9))
+```
+
+```{r}
+pca <- PCA(datos_acp, scale.unit = TRUE, graph = FALSE)
+```
+
+Aqui podemos analizar fijandonos en la varianza explicada que tenemos dos componentes principales ya que el 'codo' se encuentra en la segunda. Una explica un enorme 66.6% y la segunda explica un 11.6%, con estas dos es suficiente debido al criterio de kaiser por el que las que superen un 11.1% serán usadas como CP. A parte de observarse un codo en ese punto.
+
+```{r}
+fviz_screeplot(pca, addlabels = T, linecolor = "red")
+```
+
+Biplot para visualizar las dos componentes principales
+
+```{r}
+fviz_pca_biplot(pca, repel = TRUE, geom = "point", pointsize = 3, labelsize = 2,
+                col.var = "black", col.ind = "red", alpha.var = 0.5, alpha.ind = 0.5) +
+  theme_minimal() +
+  coord_flip()
+```
+
+```{r}
+pca$eig
+```
+
+Ahora que ya hemos decidido cuales van a ser nuestras componentes principales vamos a hacer uso de una serie de herramientas gráficas para ayudarnos a interpretarlas y ver cómo se conforman.
+
+Vamos a utilizar un circulo unidad ya que solo tenemos dos componentes principales. Este se asemeja mucho al biplot que tenemos arriba.
+
+```{r}
+knitr::kable(pca$var$cor[,1:2] %>% round(4))
+plot(pca, choix="var", axes = c(1, 2))
+```
+
+Vemos que todas tienen correlaciones positivas y de magnitudes similares con la Dimensión 1, mientras que con la dos hay tanto positivas como negativas sin ninguna que destaque en exceso.
+
+vamos a representar las variables que más influyen en las CP:
+
+```{r}
+fviz_contrib(pca, choice="var", axes = 1)
+```
+
+Como vemos hay diferencias entre unas y otras pero están todas bastante parejas e influyen en gran medida todas ellas. Era de esperar al tener una explicación de variabilidad tan elevada.
+
+Vamos ahora a representarlo en la segunda:
+
+```{r}
+fviz_contrib(pca, choice="var", axes = 2)
+```
+
+Otra forma de visualizar las contribuciones de las variables a las CP
+
+```{r}
+pca$svd$V
+barplot(pca$svd$V, beside = T)
+```
+
+Vemos ahora una gran diferencia con la anterior CP (la de mayor importancia). Es evidente que al tener una explicación de la varianza tan diferente una de la otra, iba también a haber diferencias entre una y otra ya que esta segunda CP no debe de representar a tantas variables de la base de datos.
+
+Viendo esta segunda CP podemos llegar a sonsacar que se corresponde con aquellas incidencias en las que el terrorista tiene posibilidades de pasar desapercibido de alguna manera.
+
+Analizamos los tipos de variables y seleccionamos las que representan valores cuantitativos continuos.
+
+```{r}
+knitr::kable(head(datos))
+datos_n=datos[,2:10]
+datos_n <-clean_names(datos_n)
+n = dim(datos_n)[[1]]; p=dim(datos_n)[[2]];
+```
+
+Hacemos un analisis exploratorio previo y limpiamos valores faltantes para luego representar la matriz de correlaciones
+
+```{r}
+skim(datos_n)
+pairs(datos_n)
+
+corr=cor(datos_n)
+p.mat=cor_pmat(datos_n);
+ggcorrplot(corr,
+           hc.order = TRUE,
+           method="circle",
+           type = "upper",
+           p.mat = p.mat,
+           tl.cex = 1.5,
+           lab=TRUE,
+           lab_size = 3.5,
+           outline.color = "white"
+
+)+theme(axis.text.x = element_text(size = 7),  # Tamaño del texto en X
+        axis.text.y = element_text(size = 7))
+
+```
+
+Realizamos tests para diferentes contrastes
+
+```{r}
+cortest.bartlett(corr, n = n)
+
+mvn(datos_n)$multivariateNormality
+
+KMO(datos_n)
+```
+
+El test de Bartlett nos da un p-valor=0 por tanto se rechaza la hipótesis nula, lo que implica que la matriz de correlación no es una matriz identidad y sabemos que las variables estan correlacionadas.
+
+El test de normalidad multivariante nos da tambien un p-valor=0 por tanto se rechaza la hipótesis nula y se descarta la normalidad
+
+Empleando el criterio de Kaiser-Meyer-Olkin nos da un MSA medio de 0.87 lo que indica una muy buena proporción de las varianzas de las variables
+
+Ahora buscamos determinar el número de factores que vamos a utilizar
+
+```{r}
+
+ev <- eigen(corr)
+ev$values
+
+results_nfact=n_factors(datos_n, type = "FA")
+kable(as.data.frame(results_nfact))
+
+plot(results_nfact)
+```
+
+Tras la comprobación determinamos que el número de factores es 2 y procedemos a la estimación de la matriz de pesos factoriales
+
+```{r}
+nfacs <- 2
+
+fa_ml_n = fa(datos_n,nfactors = nfacs,fm="ml", rotate="none")
+fa_pa_n = fa(datos_n,nfactors = nfacs,fm="pa", rotate="none")
+fa_ml_n
+
+```
+
+Estos dos factores explican el 73% de la varianza, observamos que el primer factor es el más dominante, el modelo tiene un ajuste moderado, y una posible interpretación de los datos sería. ML1 (Factor 1): Ataques más estructurales y directos, como Facility/Infrastructure Attacks, Armed Assaults y Assassinations. ML2 (Factor 2): Ataques más indirectos o con toma de rehenes, como Kidnapping y Bombing/Explosions.
+
+Rotación de los factores
+
+```{r}
+fa_ml_n = fa(datos_n,nfactors = nfacs,fm="ml", rotate="none")
+fa_pa_n = fa(datos_n,nfactors = nfacs,fm="pa", rotate="none")
+
+fa_ml_vm = fa(datos_n,nfactors = nfacs,fm="ml", rotate="varimax")
+fa_pa_vm = fa(datos_n,nfactors = nfacs,fm="pa", rotate="varimax")
+
+fa_ml_ob = fa(datos_n,nfactors = nfacs,fm="ml", rotate="oblimin")
+fa_pa_ob = fa(datos_n,nfactors = nfacs,fm="pa", rotate="oblimin")
+fa_pa_ob
+
+```
+
+Tras las comprobaciones el modelo de 2 factores parece ser adecuado, los resultados de PA y ML son similares con diferencias ligeras de ajuste, y la interpretación de los valores de PA sería. PA1 (Factor 1): Ataques Dirigidos a Individuos Carga alta en secuestros, asesinatos, asaltos armados y explosiones. Se asocia con ataques a personas específicas o grupos pequeños.
+
+PA2 (Factor 2): Ataques a Infraestructura y Masivos
+
+Carga alta en ataques a infraestructura y asaltos sin armas. Se relaciona más con daños materiales o violencia masiva en espacios públicos.
+
+Comprobación del modelo factorial y representación
+
+```{r}
+Lambda <- fa_ml_n$loadings
+Psi <- diag(fa_ml_n$uniquenesses)
+S <- fa_ml_n$correlation
+Sigma <- Lambda %*% t(Lambda) + Psi
+round(S - Sigma, 9)
+
+fa.diagram(load_n)
+fa.diagram(load_vm)
+fa.diagram(load_pm)
+
+```
+
+## Análisis Factorial Confirmatorio
+
+```{r}
+modelo_propuesto <- 'Ataques_a_personas  =~ terrorist_attacks_unknown + terrorist_attacks_hostage_taking_barricade_incident + terrorist_attacks_unarmed_assault + terrorist_attacks_hostage_taking_kidnapping + terrorist_attacks_assassination + terrorist_attacks_armed_assault
+                     Ataques_a_infraestructuras =~ terrorist_attacks_hijacking + terrorist_attacks_facility_infrastructure_attack + terrorist_attacks_bombing_explosion'
+
+AFC <- cfa(modelo_propuesto, data = datos_n)
+summary(AFC, fit.measures = TRUE)
+fitMeasures(AFC)
+
+semPaths(AFC, what="est", layout="circle", title=TRUE, style="LISREL")
+
+```
+
+BIBLIOGRAFÍA: <https://ourworldindata.org/terrorism>
